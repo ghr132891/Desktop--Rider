@@ -97,6 +97,25 @@ async function until(page,fn,what,timeout=90000){const t0=Date.now();let last;wh
    return eval('('+inspect+')')({overlay:read(overlayFile),background:read(backgroundFile),desktop:read(capture.path),monitor,capture});
   },{inspect:require('./desktop-pixels.cjs').inspectDesktopText.toString(),overlayFile,backgroundFile:current,monitor:primary,capture:desktopCapture});
   log('desktop text pixels',desktopText);
+  if(desktopText.ratio<.8){
+   // Diagnostics only (the assertion below still fails): where did the text go? Chromium's own paint, the HWND's
+   // surface, anywhere on the desktop, and the desktop after re-attaching the way the bridge did before b4e3df6.
+   const diag=path.join(__dirname,'layer-diagnostics.ps1'),magentaIn=file=>app.evaluate(({nativeImage},file)=>{const im=nativeImage.createFromPath(file),{width,height}=im.getSize(),b=im.toBitmap();let n=0,minX=width,minY=height,maxX=-1,maxY=-1;
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){const i=(y*width+x)*4;if(b[i]>=231&&b[i+1]<=24&&b[i+2]>=231){n++;if(x<minX)minX=x;if(y<minY)minY=y;if(x>maxX)maxX=x;if(y>maxY)maxY=y;}}
+    return {width,height,magenta:n,box:n?[minX,minY,maxX,maxY]:null};},file);
+   const safe=async(name,fn)=>{try{log(name,await fn());}catch(error){log(name+' failed',{error:error.message});}};
+   await safe('diag: magenta anywhere in the desktop capture',()=>magentaIn(desktopCapture.path));
+   await safe('diag: magenta in the overlay PNG',()=>magentaIn(overlayFile));
+   const painted=path.join(OUT,'diag-layer-capturePage.png');
+   await safe('diag: Chromium capturePage of the layer window',async()=>{const png=await app.evaluate(async({BrowserWindow},hwnd)=>{for(const w of BrowserWindow.getAllWindows()){if(w.isDestroyed())continue;const b=w.getNativeWindowHandle();const n=b.length>=8?Number(b.readBigUInt64LE(0)):b.readUInt32LE(0);if(n===hwnd){const im=await w.webContents.capturePage();return im.toPNG().toString('base64');}}throw new Error('layer window not found');},layer.hwnd);fs.writeFileSync(painted,Buffer.from(png,'base64'));return magentaIn(painted);});
+   const printed=path.join(OUT,'diag-layer-printwindow.png');
+   await safe('diag: PrintWindow of the layer HWND',async()=>{const r=JSON.parse(await ps(diag,['-Command','print','-Hwnd',String(layer.hwnd),'-Path',printed]));return {...r,...(await magentaIn(printed))};});
+   await safe('diag: window styles after the current attach',()=>ps(diag,['-Command','styles','-Hwnd',String(layer.hwnd)]).then(JSON.parse));
+   await safe('diag: legacy re-attach (pre-b4e3df6 algorithm)',async()=>{await bridge.detachLayer(layer.hwnd);const r=JSON.parse(await ps(diag,['-Command','attach-legacy','-Hwnd',String(layer.hwnd),'-Left',String(primary.left),'-Top',String(primary.top),'-Width',String(primary.width),'-Height',String(primary.height)]));
+    await page.waitForTimeout(2000);const styles=JSON.parse(await ps(diag,['-Command','styles','-Hwnd',String(layer.hwnd)]));const capture=await screenshot('diag-legacy-attach.png');
+    const text=await app.evaluate(({nativeImage},{inspect,overlayFile,backgroundFile,monitor,capture})=>{const read=file=>{const image=nativeImage.createFromPath(file);return {...image.getSize(),data:image.toBitmap()};};return eval('('+inspect+')')({overlay:read(overlayFile),background:read(backgroundFile),desktop:read(capture.path),monitor,capture});},{inspect:require('./desktop-pixels.cjs').inspectDesktopText.toString(),overlayFile,backgroundFile:current,monitor:primary,capture});
+    return {...r,styles,text,anywhere:await magentaIn(capture.path)};});
+  }
   assert.ok(desktopText.samples>=100,'the overlay contains enough opaque text pixels for a real visibility check');
   assert.equal(desktopText.backgroundMatches,0,'the text marker is absent from the system wallpaper, so a hidden overlay cannot pass');
   assert.ok(desktopText.ratio>=.8,'desktop text is not visibly composited at its expected position (or another window covers the test area): '+JSON.stringify(desktopText));
