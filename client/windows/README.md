@@ -86,7 +86,7 @@ node test/mascot-bounds.cjs # 仅 Windows：独立验证当前各屏幕的原生
 node ../../tools/verify-mascot-desktop.cjs # 浏览器侧人物缩放与指针生命周期；需已配置 Playwright / 浏览器
 ```
 
-`test/mascot-bounds.cjs` 使用独立临时数据目录，只创建自己的测试窗口，不改壁纸或登录项；独立运行时报告写到 `test/out/mascot-bounds-report.json`，可用 `DESKTOP_RIDER_OUT` 指定目录。`test/windows.cjs` 则会临时应用测试壁纸与图层，在结束时还原原壁纸；文字可见性断言要求测试文字区域没有其他窗口遮挡，被遮挡会报错，不能据此判定产品显示成功。
+`test/mascot-bounds.cjs` 使用独立临时数据目录，只创建自己的测试窗口，不改壁纸或登录项；独立运行时报告写到 `test/out/mascot-bounds-report.json`，可用 `DESKTOP_RIDER_OUT` 指定目录。`test/windows.cjs` 则会临时应用测试壁纸与图层，在结束时还原原壁纸；文字可见性断言要求测试文字区域没有其他窗口遮挡，被遮挡会报错，不能据此判定产品显示成功。GitHub 运行器没有 GPU，Chromium 用 `UpdateLayeredWindow` 绘制桌面层，整屏截图里从来没有这个分层窗口（CI #49 用修复前的挂接算法重试也一样，而 `PrintWindow` 能取到文字）；所以在运行器上这条断言只降级为 `::warning`，真机上仍是错误。断言失败时测试会额外记录 Chromium 的 `capturePage`、`PrintWindow`、窗口样式和旧算法重挂的结果（`test/layer-diagnostics.ps1`，仅测试用）。
 
 2026-11-04 修复托盘设置不同步：菜单原先只在启动或点击托盘选项时重建，面板经 IPC 修改设置后仍显示旧勾选。现在统一在 `setSettings()` 保存成功后刷新菜单。烟测通过真实面板、IPC 和 Electron 菜单验证「开机启动」「节能暂停」反复开关及两项互不覆盖，也检查托盘选项原有行为。测试使用独立临时数据目录，并替换系统登录项接口以避免修改当前用户的开机启动；真实托盘鼠标交互及注销后自启动仍按真机清单验证。
 
