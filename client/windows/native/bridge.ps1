@@ -149,20 +149,13 @@ namespace DesktopRider {
         // NULL is also a valid previous parent for a top-level window.
         if (previousParent == IntPtr.Zero && error != 0) throw new Exception("SetParent failed: " + error);
         parentChanged = true;
-        // Chromium can paint correctly while its reparented HWND remains absent from the desktop
-        // composition (seen on a real Win11 PC with GPU compositing, where the window carries no
-        // WS_EX_LAYERED). Making it layered with a global alpha of 255 brings it back; per-pixel
-        // transparency and the other extended styles (click-through) stay as they were.
-        // Only when the bit is NOT already there: without a GPU (the CI runners) Chromium draws a
-        // translucent window itself through UpdateLayeredWindow on its own WS_EX_LAYERED window,
-        // and Windows rejects every UpdateLayeredWindow after SetLayeredWindowAttributes has been
-        // called on that window — the layer then stays blank although it is visible and in place.
+        // Chromium can paint correctly while its reparented layered HWND remains absent from
+        // the desktop composition. Initialise only our child window's global opacity; retain
+        // per-pixel transparency and all existing extended styles (including click-through).
         long attachedExStyle = GetWindowLongPtr(h, -20).ToInt64();
-        if ((attachedExStyle & 0x80000L) == 0) {
-          WindowStyle(h, new IntPtr(attachedExStyle | 0x80000L), -20);
-          if (!SetLayeredWindowAttributes(h, 0, 255, 2))
-            throw new Exception("SetLayeredWindowAttributes failed: " + Marshal.GetLastWin32Error());
-        }
+        if ((attachedExStyle & 0x80000L) == 0) WindowStyle(h, new IntPtr(attachedExStyle | 0x80000L), -20);
+        if (!SetLayeredWindowAttributes(h, 0, 255, 2))
+          throw new Exception("SetLayeredWindowAttributes failed: " + Marshal.GetLastWin32Error());
         var point = new POINT { X = left, Y = top };
         if (!ScreenToClient(host, ref point)) throw new Exception("ScreenToClient failed: " + Marshal.GetLastWin32Error());
         // HWND_BOTTOM under Progman puts a visible window BEHIND the system wallpaper on

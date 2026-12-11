@@ -18,9 +18,7 @@ Add-Type -AssemblyName System.Windows.Forms
 $screen=[System.Windows.Forms.SystemInformation]::VirtualScreen
 $bitmap=New-Object System.Drawing.Bitmap($screen.Width,$screen.Height)
 $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
-# CAPTUREBLT: without it BitBlt from the screen DC may leave out layered windows — the desktop layer is one
-# (WS_EX_LAYERED, drawn by Chromium through UpdateLayeredWindow when there is no GPU, as on the CI runners).
-$graphics.CopyFromScreen($screen.Left,$screen.Top,0,0,$bitmap.Size,([System.Drawing.CopyPixelOperation]::SourceCopy -bor [System.Drawing.CopyPixelOperation]::CaptureBlt))
+$graphics.CopyFromScreen($screen.Left,$screen.Top,0,0,$bitmap.Size)
 $graphics.Dispose()
 $bitmap.Save($Path,[System.Drawing.Imaging.ImageFormat]::Png)
 $bitmap.Dispose()

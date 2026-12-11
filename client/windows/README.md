@@ -64,7 +64,7 @@ npm run dist
 ## 桌面层的工作方式与边界
 
 - 应用时向 `Progman` 发送 `0x052C`，Explorer 会生成壁纸宿主 `WorkerW`；Windows 11 24H2 的图标视图与壁纸 `WorkerW` 也可能同为 `Progman` 的子窗口。桥会设置 `WS_CHILD`、清除 `WS_POPUP` 后执行 `SetParent`，并将层放在图标视图之下、系统壁纸之上；直接放在 `Progman` 最底部会被壁纸挡住。桥返回实际宿主（`workerw` / `progman`），拆离时恢复原窗口样式。
-- 桌面层保留逐像素透明和 `setIgnoreMouseEvents(true)`，不在任务栏与 Alt-Tab 出现。挂接后，若窗口没有 `WS_EX_LAYERED`（有 GPU 时 Chromium 走 DirectComposition，不会设置它），桥会加上该样式并把全局 alpha 初始化为 255；否则可能出现 Chromium 已绘制、Win32 也报告可见，但实际桌面没有内容的情况。全局 alpha 为 255 不会把 PNG 的透明区域变成不透明。窗口已经带 `WS_EX_LAYERED` 时（无 GPU 的机器，如 CI 运行器，Chromium 自己用 `UpdateLayeredWindow` 绘制）桥不碰它：对这种窗口调用过 `SetLayeredWindowAttributes` 后，`UpdateLayeredWindow` 会一直失败，桌面层会变成空白（CI #46 就是这样失败的）。
+- 桌面层保留逐像素透明和 `setIgnoreMouseEvents(true)`，不在任务栏与 Alt-Tab 出现。挂接后显式把分层窗口的全局 alpha 初始化为 255；否则可能出现 Chromium 已绘制、Win32 也报告可见，但实际桌面没有内容的情况。全局 alpha 为 255 不会把 PNG 的透明区域变成不透明。
 - 原生桌面桥与导出的设计使用物理像素；Electron 窗口位置、大小和系统鼠标位置使用 DIP。客户端匹配每块屏幕的两种坐标后创建窗口，人物大小也按缩放换算，拖动保存时再转换回相对该屏的物理像素。不能直接把虚拟桌面起点除以缩放比例；混合缩放下，即使是 100% 的副屏也可能有不同的 DIP 起点。人物按住期间使用系统鼠标的绝对 DIP 位置计算位移，避免窗口移动或跨缩放边界时渲染器坐标变化导致自行漂移。
 - 人物移动缓存客户端请求的完整矩形，以固定宽高调用 `setBounds`，鼠标位置不变时跳过窗口更新，松手时也保存请求矩形。Electron 33 的 `setPosition` 会先读回当前 DIP 尺寸再写入；125% 等分数缩放下，透明且不可调整大小的窗口读回值可能向上取整，反复移动便把舍入误差累积成窗口膨胀，表现为人物按住后自行偏移。不能把 `getBounds()` 的读回值继续用作下一次移动或持久化的尺寸基准。
 - 插拔屏幕、改变分辨率 / 缩放或更换主屏后，客户端自动关闭离线屏幕的活动窗口，按新几何重建受影响的桌面层和人物窗口，使 Chromium 使用正确的渲染缩放；不变屏幕不重建。应用、清理和重建串行执行，短时间的显示事件合并处理；原生与 Electron 枚举尚未一致或挂接暂时失败时，最多再尝试两次，失败窗口会清理，保存记录仍保留。已导出的 PNG 与视频方案继续使用；需要按新分辨率重新导出设计内容时，再点「应用」。
@@ -86,7 +86,7 @@ node test/mascot-bounds.cjs # 仅 Windows：独立验证当前各屏幕的原生
 node ../../tools/verify-mascot-desktop.cjs # 浏览器侧人物缩放与指针生命周期；需已配置 Playwright / 浏览器
 ```
 
-`test/mascot-bounds.cjs` 使用独立临时数据目录，只创建自己的测试窗口，不改壁纸或登录项；独立运行时报告写到 `test/out/mascot-bounds-report.json`，可用 `DESKTOP_RIDER_OUT` 指定目录。`test/windows.cjs` 则会临时应用测试壁纸与图层，在结束时还原原壁纸；文字可见性断言要求测试文字区域没有其他窗口遮挡，被遮挡会报错，不能据此判定产品显示成功。GitHub 运行器没有 GPU，Chromium 用 `UpdateLayeredWindow` 绘制桌面层，整屏截图里从来没有这个分层窗口（CI #49 用修复前的挂接算法重试也一样，而 `PrintWindow` 能取到文字）；所以在运行器上这条断言只降级为 `::warning`，真机上仍是错误。断言失败时测试会额外记录 Chromium 的 `capturePage`、`PrintWindow`、窗口样式和旧算法重挂的结果（`test/layer-diagnostics.ps1`，仅测试用）。
+`test/mascot-bounds.cjs` 使用独立临时数据目录，只创建自己的测试窗口，不改壁纸或登录项；独立运行时报告写到 `test/out/mascot-bounds-report.json`，可用 `DESKTOP_RIDER_OUT` 指定目录。`test/windows.cjs` 则会临时应用测试壁纸与图层，在结束时还原原壁纸；文字可见性断言要求测试文字区域没有其他窗口遮挡，被遮挡会报错，不能据此判定产品显示成功。
 
 2026-11-04 修复托盘设置不同步：菜单原先只在启动或点击托盘选项时重建，面板经 IPC 修改设置后仍显示旧勾选。现在统一在 `setSettings()` 保存成功后刷新菜单。烟测通过真实面板、IPC 和 Electron 菜单验证「开机启动」「节能暂停」反复开关及两项互不覆盖，也检查托盘选项原有行为。测试使用独立临时数据目录，并替换系统登录项接口以避免修改当前用户的开机启动；真实托盘鼠标交互及注销后自启动仍按真机清单验证。
 
